@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 248" width="880" height="248" role="img" aria-labelledby="bannerTitle bannerDesc">
-  <title id="bannerTitle">Lyywen Zhang / Levin_z</title>
+  <title id="bannerTitle">Archer / Levin_z</title>
   <desc id="bannerDesc">Notes, experiments, and working things.</desc>
 
   <defs>
@@ -298,7 +298,7 @@
     <!-- Top & Bottom Perimeter Metadata -->
     <g class="mono" font-size="9.5" fill="#526984" letter-spacing="1.2">
       <text x="48" y="32">SCH-01 // FIELD PLATE</text>
-      <text x="832" y="32" text-anchor="end">@LYYWEN-ZHANG</text>
+      <text x="832" y="32" text-anchor="end">@ARCHERZLW</text>
       <text x="48" y="222">OPEN ARCHIVE</text>
       <text x="832" y="222" text-anchor="end">REV 2026</text>
     </g>
@@ -311,7 +311,7 @@
     <text class="mono" x="71" y="85.5" font-size="11" fill="#7c93ad" letter-spacing="1.6">LEVIN_Z</text>
 
     <!-- Primary Silkscreen Title -->
-    <text class="sans" x="54" y="130" font-size="38" font-weight="600" fill="#f0f6fc" letter-spacing="-0.7">Lyywen Zhang</text>
+    <text class="sans" x="54" y="130" font-size="38" font-weight="600" fill="#f0f6fc" letter-spacing="-0.7">Archer</text>
 
     <!-- Subtle Divider Rule -->
     <line x1="56" y1="146" x2="112" y2="146" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.7" />
