@@ -1,7 +1,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/banner-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/banner-light.svg" />
-  <img alt="Lyywen Zhang / Notes, experiments, and working things." src="./assets/banner-light.svg" width="100%" />
+  <img alt="Archer / Notes, experiments, and working things." src="./assets/banner-light.svg" width="100%" />
 </picture>
 
 <picture>
@@ -13,15 +13,15 @@
 <picture>
   <source
     media="(prefers-color-scheme: dark)"
-    srcset="https://raw.githubusercontent.com/Lyywen-Zhang/Lyywen-Zhang/output/github-snake-dark.svg"
+    srcset="https://raw.githubusercontent.com/archerzlw/archerzlw/output/github-snake-dark.svg"
   />
   <source
     media="(prefers-color-scheme: light)"
-    srcset="https://raw.githubusercontent.com/Lyywen-Zhang/Lyywen-Zhang/output/github-snake.svg"
+    srcset="https://raw.githubusercontent.com/archerzlw/archerzlw/output/github-snake.svg"
   />
   <img
     alt="Contribution graph animation"
-    src="https://raw.githubusercontent.com/Lyywen-Zhang/Lyywen-Zhang/output/github-snake.svg"
+    src="https://raw.githubusercontent.com/archerzlw/archerzlw/output/github-snake.svg"
     width="100%"
   />
 </picture>
