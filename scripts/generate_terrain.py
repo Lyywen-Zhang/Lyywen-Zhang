@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Generate a borderless, gallery-grade 3D liquid-silk topographic wave sculpture SVG
-(light & dark) driven by real GitHub contribution activity.
+"""Generate borderless, gallery-grade 3D silky wave + floating translucent light-pillar
+GitHub contribution calendar SVGs (light & dark).
 
-Design principles:
-- Pure sculptural tension through silky Catmull-Rom Bezier curves, 24 dense depth ribbons,
-  sweeping diagonal 3D perspective, and fluid rolling wave energy.
-- Unified cohesive ink/silver atmospheric depth with peak-localized icy-blue crest highlights
-  (zero jarring split color blocks, zero vertical grid clutter, zero floating pins).
-- Pure SVG + SMIL <animate> (zero JavaScript), natively 60fps in GitHub READMEs.
+- Pure zero-JS SVG + SMIL <animate>, natively 60fps inside GitHub Profile READMEs.
+- Prioritizes GitHub's public profile contributions calendar (which includes anonymized
+  private contributions when enabled in Contribution settings) with GraphQL API fallback.
+- Renders a 7-day x 26-week 3D perspective silk wave bed with translucent vertical light
+  pillars rising from every active day, elastic wave rhythm, bouncing amber droplets on
+  Level 4 peaks, 3D month/weekday axes, and a minimalist 4-level legend.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -22,32 +23,95 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
-# Sculptural Resolution & Animation
-ROWS = 20          # 20 dense flowing aerodynamic ribbon layers (back -> front)
-COLS = 20          # Smooth Bezier anchor points per ribbon (rendered as silky cubic C curves!)
-FRAMES = 16        # Seamless periodic SMIL keyframes (~420KB lightweight for fast GitHub load)
-LOOP_DUR = "4.8s"  # Fluid, energetic, continuous ocean momentum
 W_SVG = 880
-H_SVG = 380
-WINDOW_WEEKS = 24
+H_SVG = 392
+WINDOW_WEEKS = 26
+N_DAYS = 7
+FRAMES = 16
+LOOP_DUR = "4.8s"
 
 
 @dataclass
-class ContributionGrid:
-    weeks: list[list[float]]
-    total_recent: int | None
+class ContributionCalendar:
+    weeks: list[list[int]]            # shape [WINDOW_WEEKS][7], integer levels 0..4
+    months: list[tuple[int, str]]     # [(week_idx, "Sep"), ...]
+    total_year: int | None
     source: str
 
 
-def fetch_via_graphql(username: str, token: str) -> ContributionGrid | None:
+def _pack_days_into_weeks(dated_levels: list[tuple[str, int]]) -> tuple[list[list[int]], list[tuple[int, str]]]:
+    dated_levels.sort(key=lambda x: x[0])
+    raw_weeks: list[list[tuple[str, int, int]]] = []
+    cur: list[tuple[str, int, int]] = []
+    for d_str, lvl in dated_levels:
+        dt = datetime.date.fromisoformat(d_str)
+        gh_day = (dt.weekday() + 1) % 7  # Sun=0, Mon=1..Sat=6
+        if gh_day == 0 and cur:
+            raw_weeks.append(cur)
+            cur = []
+        cur.append((d_str, gh_day, max(0, min(4, int(lvl)))))
+    if cur:
+        raw_weeks.append(cur)
+
+    tail = raw_weeks[-WINDOW_WEEKS:]
+    # Pad front if fewer than WINDOW_WEEKS
+    while len(tail) < WINDOW_WEEKS:
+        tail.insert(0, [])
+
+    weeks: list[list[int]] = []
+    months: list[tuple[int, str]] = []
+    prev_m = ""
+    last_m_idx = -10
+    for wi, w in enumerate(tail):
+        col = [0] * N_DAYS
+        for _, gd, lv in w:
+            col[gd] = lv
+        weeks.append(col)
+        if w:
+            m_name = datetime.date.fromisoformat(w[0][0]).strftime("%b")
+            if m_name != prev_m:
+                if wi - last_m_idx >= 3:
+                    months.append((wi, m_name))
+                    last_m_idx = wi
+                prev_m = m_name
+    return weeks, months
+
+
+def fetch_via_public_html(username: str) -> ContributionCalendar | None:
+    """Fetch public profile calendar (automatically includes private contributions if enabled!)."""
+    url = f"https://github.com/users/{username}/contributions"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+    except Exception:
+        return None
+
+    m_tot = re.search(r"([\d,]+)\s+contributions?\s+in\s+the\s+last\s+year", html, re.I)
+    total_year = int(m_tot.group(1).replace(",", "")) if m_tot else None
+
+    pairs = re.findall(r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*data-level="(\d)"', html)
+    if not pairs:
+        rev = re.findall(r'data-level="(\d)"[^>]*data-date="(\d{4}-\d{2}-\d{2})"', html)
+        pairs = [(d, l) for l, d in rev]
+    if not pairs:
+        return None
+
+    dated_levels = [(d, int(l)) for d, l in pairs]
+    weeks, months = _pack_days_into_weeks(dated_levels)
+    return ContributionCalendar(weeks=weeks, months=months, total_year=total_year, source="public_html")
+
+
+def fetch_via_graphql(username: str, token: str) -> ContributionCalendar | None:
     query = """
     query($login: String!) {
       user(login: $login) {
         contributionsCollection {
           contributionCalendar {
+            totalContributions
             weeks {
               contributionDays {
-                contributionCount
+                date
                 contributionLevel
               }
             }
@@ -57,11 +121,11 @@ def fetch_via_graphql(username: str, token: str) -> ContributionGrid | None:
     }
     """
     level_map = {
-        "NONE": 0.0,
-        "FIRST_QUARTILE": 0.28,
-        "SECOND_QUARTILE": 0.55,
-        "THIRD_QUARTILE": 0.80,
-        "FOURTH_QUARTILE": 1.0,
+        "NONE": 0,
+        "FIRST_QUARTILE": 1,
+        "SECOND_QUARTILE": 2,
+        "THIRD_QUARTILE": 3,
+        "FOURTH_QUARTILE": 4,
     }
     payload = json.dumps({"query": query, "variables": {"login": username}}).encode("utf-8")
     req = urllib.request.Request(
@@ -77,136 +141,60 @@ def fetch_via_graphql(username: str, token: str) -> ContributionGrid | None:
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        cal_weeks = data["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
+        cal = data["data"]["user"]["contributionsCollection"]["contributionCalendar"]
     except Exception:
         return None
 
-    recent = cal_weeks[-WINDOW_WEEKS:]
-    max_count = max(
-        (d["contributionCount"] for w in recent for d in w["contributionDays"]),
-        default=1,
-    )
-    max_count = max(max_count, 1)
-
-    matrix: list[list[float]] = []
-    total_recent = 0
-    for w in recent:
-        col: list[float] = []
+    dated_levels: list[tuple[str, int]] = []
+    for w in cal["weeks"]:
         for d in w["contributionDays"]:
-            cnt = int(d["contributionCount"])
-            total_recent += cnt
-            lvl = level_map.get(d["contributionLevel"], 0.0)
-            norm_cnt = math.sqrt(cnt / max_count) if cnt > 0 else 0.0
-            val = 0.55 * lvl + 0.45 * norm_cnt if cnt > 0 else 0.0
-            col.append(min(1.0, val))
-        while len(col) < 7:
-            col.append(0.0)
-        matrix.append(col[:7])
-
-    return ContributionGrid(weeks=matrix, total_recent=total_recent, source="graphql")
-
-
-def fetch_via_public_html(username: str) -> ContributionGrid | None:
-    url = f"https://github.com/users/{username}/contributions"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-    except Exception:
+            dated_levels.append((d["date"], level_map.get(d["contributionLevel"], 0)))
+    if not dated_levels:
         return None
 
-    pairs = re.findall(r'data-date="(\d{4}-\d{2}-\d{2})"[^>]*data-level="(\d)"', html)
-    if not pairs:
-        rev = re.findall(r'data-level="(\d)"[^>]*data-date="(\d{4}-\d{2}-\d{2})"', html)
-        pairs = [(d, l) for l, d in rev]
-    if not pairs:
-        return None
-
-    pairs.sort(key=lambda x: x[0])
-    level_scale = {0: 0.0, 1: 0.30, 2: 0.58, 3: 0.82, 4: 1.0}
-    days = [level_scale.get(int(l), 0.0) for _, l in pairs]
-
-    tail_days = days[max(0, len(days) - WINDOW_WEEKS * 7):]
-    matrix: list[list[float]] = []
-    for i in range(0, len(tail_days), 7):
-        chunk = tail_days[i:i + 7]
-        while len(chunk) < 7:
-            chunk.append(0.0)
-        matrix.append(chunk)
-    matrix = matrix[-WINDOW_WEEKS:]
-
-    active_days = sum(1 for w in matrix for v in w if v > 0)
-    return ContributionGrid(weeks=matrix, total_recent=active_days, source="public_html")
+    weeks, months = _pack_days_into_weeks(dated_levels)
+    return ContributionCalendar(
+        weeks=weeks,
+        months=months,
+        total_year=int(cal.get("totalContributions", 0)) or None,
+        source="graphql",
+    )
 
 
-def fallback_grid() -> ContributionGrid:
-    matrix: list[list[float]] = []
+def fallback_calendar() -> ContributionCalendar:
+    weeks = [[0] * N_DAYS for _ in range(WINDOW_WEEKS)]
     for w in range(WINDOW_WEEKS):
-        u = w / max(1, WINDOW_WEEKS - 1)
-        col: list[float] = []
-        for d in range(7):
-            v = d / 6.0
-            p1 = math.exp(-((u - 0.80) ** 2 / 0.018 + (v - 0.45) ** 2 / 0.16))
-            p2 = math.exp(-((u - 0.52) ** 2 / 0.016 + (v - 0.58) ** 2 / 0.15)) * 0.88
-            p3 = math.exp(-((u - 0.25) ** 2 / 0.022 + (v - 0.38) ** 2 / 0.16)) * 0.65
-            val = min(1.0, p1 + p2 + p3)
-            col.append(val if val > 0.12 else 0.0)
-        matrix.append(col)
-    return ContributionGrid(weeks=matrix, total_recent=None, source="fallback")
+        for d in range(N_DAYS):
+            s = math.sin(w * 0.45 + d * 0.9) + (w / WINDOW_WEEKS) * 0.9
+            if s > 1.3:
+                weeks[w][d] = 4
+            elif s > 0.95:
+                weeks[w][d] = 3
+            elif s > 0.65:
+                weeks[w][d] = 2
+            elif s > 0.35:
+                weeks[w][d] = 1
+    months = [(0, "Jul"), (4, "Aug"), (9, "Sep"), (13, "Oct"), (17, "Nov"), (22, "Dec")]
+    return ContributionCalendar(weeks=weeks, months=months, total_year=None, source="fallback")
 
 
-def load_contribution_grid(username: str) -> ContributionGrid:
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if token:
-        grid = fetch_via_graphql(username, token)
-        if grid:
-            return grid
-    grid = fetch_via_public_html(username)
-    if grid:
-        return grid
-    return fallback_grid()
-
-
-def build_elevation_field(grid: ContributionGrid) -> list[list[float]]:
-    """Sculpt a silky, fluid continuous topographic field from real commit clusters."""
-    n_weeks = len(grid.weeks)
-    field = [[0.0 for _ in range(COLS + 1)] for _ in range(ROWS)]
-
-    sources: list[tuple[float, float, float]] = []
-    for wi, week in enumerate(grid.weeks):
-        u_s = (wi + 0.5) / max(1, n_weeks)
-        for di, val in enumerate(week):
-            if val > 0.0:
-                v_s = (di + 0.5) / 7.0
-                sources.append((u_s, v_s, val))
-
-    # Broader, smoother sculptural Gaussian kernels -> liquid-silk dunes, NEVER jagged stock-chart spikes!
-    sigma_u = 0.062
-    sigma_v = 0.20
-    inv_2su2 = 1.0 / (2.0 * sigma_u * sigma_u)
-    inv_2sv2 = 1.0 / (2.0 * sigma_v * sigma_v)
-
-    max_val = 0.001
-    for r in range(ROWS):
-        v = r / (ROWS - 1)
-        for c in range(COLS + 1):
-            u = c / COLS
-            acc = 0.0
-            for u_s, v_s, w_val in sources:
-                du = u - u_s
-                dv = v - v_s
-                acc += w_val * math.exp(-(du * du * inv_2su2 + dv * dv * inv_2sv2))
-            # Graceful cosine-bell edge fade so ends flow effortlessly into open gallery space
-            edge = math.sin(u * math.pi) ** 0.85
-            val = acc * edge
-            field[r][c] = val
-            if val > max_val:
-                max_val = val
-
-    for r in range(ROWS):
-        for c in range(COLS + 1):
-            field[r][c] = (field[r][c] / max_val) ** 1.08
-    return field
+def load_calendar(username: str) -> ContributionCalendar:
+    # Prefer public HTML calendar first so enabled private contributions are faithfully included;
+    # if a custom PROFILE_TOKEN is provided, prefer GraphQL with that token.
+    custom_pat = os.environ.get("PROFILE_TOKEN", "").strip()
+    if custom_pat:
+        cal = fetch_via_graphql(username, custom_pat)
+        if cal:
+            return cal
+    cal = fetch_via_public_html(username)
+    if cal:
+        return cal
+    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if gh_token:
+        cal = fetch_via_graphql(username, gh_token)
+        if cal:
+            return cal
+    return fallback_calendar()
 
 
 def rot3d(x: float, y: float, z: float, rx: float, ry: float, rz: float) -> tuple[float, float, float]:
@@ -217,304 +205,293 @@ def rot3d(x: float, y: float, z: float, rx: float, ry: float, rz: float) -> tupl
     x2 = x * cy + z1 * sy
     z2 = -x * sy + z1 * cy
     cz, sz = math.cos(rz), math.sin(rz)
-    x3 = x2 * cz - y1 * sz
-    y3 = x2 * sz + y1 * cz
-    return x3, y3, z2
+    return x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2
 
 
-def project(x: float, y: float, z: float, cx: float, cy: float, fov: float = 560.0) -> tuple[float, float]:
+def project(x: float, y: float, z: float, cx: float, cy: float, fov: float = 620.0) -> tuple[float, float, float]:
     s = fov / (fov + z)
-    return cx + x * s, cy + y * s
+    return cx + x * s, cy + y * s, s
 
 
-def catmull_rom_path(pts: list[tuple[float, float]], close_y_offset: float | None = None) -> str:
-    """Convert ordered 2D points into a razor-smooth cubic Bezier SVG path (Catmull-Rom spline)."""
+def catmull_rom(pts: list[tuple[float, float, float]]) -> str:
     n = len(pts)
     out = [f"M{pts[0][0]:.1f} {pts[0][1]:.1f}"]
-    tension = 6.0  # Classic smooth Catmull-Rom
     for i in range(n - 1):
         p0 = pts[max(0, i - 1)]
         p1 = pts[i]
         p2 = pts[i + 1]
         p3 = pts[min(n - 1, i + 2)]
-        c1x = p1[0] + (p2[0] - p0[0]) / tension
-        c1y = p1[1] + (p2[1] - p0[1]) / tension
-        c2x = p2[0] - (p3[0] - p1[0]) / tension
-        c2y = p2[1] - (p3[1] - p1[1]) / tension
+        c1x = p1[0] + (p2[0] - p0[0]) / 6.0
+        c1y = p1[1] + (p2[1] - p0[1]) / 6.0
+        c2x = p2[0] - (p3[0] - p1[0]) / 6.0
+        c2y = p2[1] - (p3[1] - p1[1]) / 6.0
         out.append(f"C{c1x:.1f} {c1y:.1f} {c2x:.1f} {c2y:.1f} {p2[0]:.1f} {p2[1]:.1f}")
-
-    if close_y_offset is not None:
-        lx, ly = pts[-1]
-        fx, fy = pts[0]
-        out.append(f"L{lx:.1f} {ly + close_y_offset:.1f}")
-        out.append(f"L{fx:.1f} {fy + close_y_offset:.1f}Z")
     return "".join(out)
 
 
-def lerp_hex(c1: str, c2: str, t: float) -> str:
-    t = max(0.0, min(1.0, t))
-    r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
-    r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
-    r = round(r1 + (r2 - r1) * t)
-    g = round(g1 + (g2 - g1) * t)
-    b = round(b1 + (b2 - b1) * t)
-    return f"#{r:02x}{g:02x}{b:02x}"
+def render_pillars_svg(cal: ContributionCalendar, *, is_dark: bool) -> str:
+    n_weeks = len(cal.weeks)
 
-
-def render_terrain_svg(grid: ContributionGrid, *, is_dark: bool) -> str:
-    field = build_elevation_field(grid)
-
-    # Cohesive, atmospheric monochrome-ink + peak-localized icy-cyan/cobalt crest lighting!
     if is_dark:
-        canvas_bg = "#0d1117"
-        far_col = "#1e293b"      # Deep mist slate in far distance
-        near_col = "#e2e8f0"     # Crisp liquid silver in foreground
-        peak_col = "#38bdf8"     # Icy electric blue ONLY on true elevated crests
-        summit_col = "#f8fafc"   # Pure white highlight on highest front crests
-        drop_mid = "#38bdf8"     # Luminous hopping water-light bead
-        drop_hot = "#f59e0b"     # Warm amber-gold spark bead on highest summits
+        level_cols = ["#243447", "#0369a1", "#0ea5e9", "#38bdf8", "#f59e0b"]
+        wave_stroke = "#38bdf8"
+        zero_dot_col = "#334155"
+        lbl_col = "#64748b"
         shadow_col = "#000000"
         shadow_op = "0.42"
-        skirt_tint = "#38bdf8"
-        skirt_tint_op = "0.10"
+        pil_mid_stops = (
+            ('<stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.95" />'
+             '<stop offset="60%" stop-color="#0284c7" stop-opacity="0.55" />'
+             '<stop offset="100%" stop-color="#0284c7" stop-opacity="0.06" />')
+        )
+        pil_hot_stops = (
+            ('<stop offset="0%" stop-color="#fbbf24" stop-opacity="1" />'
+             '<stop offset="55%" stop-color="#f59e0b" stop-opacity="0.62" />'
+             '<stop offset="100%" stop-color="#f59e0b" stop-opacity="0.08" />')
+        )
     else:
-        canvas_bg = "#ffffff"
-        far_col = "#cbd5e1"      # Airy silver-mist in far distance
-        near_col = "#0f172a"     # Deep architectural ink in foreground
-        peak_col = "#0284c7"     # Clean deep cobalt ONLY on true elevated crests
-        summit_col = "#0369a1"
-        drop_mid = "#0284c7"
-        drop_hot = "#c26a1b"
+        level_cols = ["#cbd5e1", "#7dd3fc", "#0ea5e9", "#0284c7", "#c26a1b"]
+        wave_stroke = "#64748b"
+        zero_dot_col = "#cbd5e1"
+        lbl_col = "#94a3b8"
         shadow_col = "#64748b"
-        shadow_op = "0.11"
-        skirt_tint = "#0284c7"
-        skirt_tint_op = "0.07"
+        shadow_op = "0.10"
+        pil_mid_stops = (
+            ('<stop offset="0%" stop-color="#0284c7" stop-opacity="0.92" />'
+             '<stop offset="65%" stop-color="#38bdf8" stop-opacity="0.42" />'
+             '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.05" />')
+        )
+        pil_hot_stops = (
+            ('<stop offset="0%" stop-color="#c26a1b" stop-opacity="0.95" />'
+             '<stop offset="60%" stop-color="#f59e0b" stop-opacity="0.48" />'
+             '<stop offset="100%" stop-color="#f59e0b" stop-opacity="0.06" />')
+        )
 
-    # Select 9 spatially-distributed active crest anchors for playful bouncing light droplets
-    cand: list[tuple[float, int, int]] = []
-    for r in range(3, ROWS - 1):
-        for c in range(2, COLS - 1):
-            val = field[r][c]
-            if val > 0.28:
-                cand.append((val, r, c))
-    cand.sort(reverse=True)
-    droplets: list[tuple[int, int, float, float]] = []
-    for val, r, c in cand:
-        if all((abs(c - dc) >= 2 or abs(r - dr) >= 4) and (abs(c - dc) + abs(r - dr) >= 4) for dr, dc, _, _ in droplets):
-            # Staggered hop phase offset so droplets dance across the wave like music notes
-            hop_offset = len(droplets) * 0.78
-            droplets.append((r, c, val, hop_offset))
-            if len(droplets) >= 9:
-                break
+    # 3D Perspective Stage Dimensions (dead-centered with zero clipping)
+    cx_cam, cy_cam = 462.0, 224.0
+    world_w = 626.0
+    world_d = 208.0
+    heights_3d = [0.0, 18.0, 36.0, 58.0, 86.0]
 
-    # Sweeping Diagonal 3D Perspective (cinematic tension & spatial momentum!)
-    cx_cam, cy_cam = 476.0, 212.0
-    world_w = 620.0
-    world_d = 290.0
-    peak_amp = 112.0
-
-    # Precompute all FRAMES + 1
-    mesh_frames: list[list[list[tuple[float, float]]]] = []
-    # Per droplet: list of (bx, by, hx, hy, bounce_norm) per frame
-    drop_frames: list[list[tuple[float, float, float, float, float]]] = [[] for _ in droplets]
+    # Precompute all FRAMES + 1 (last == first for seamless SMIL loop)
+    bed_pts_frames: list[list[list[tuple[float, float, float]]]] = []
+    bed_wy_frames: list[list[list[float]]] = []
+    cam_angles: list[tuple[float, float, float]] = []
 
     for f in range(FRAMES + 1):
         phase = (2.0 * math.pi * f) / FRAMES
-        # Expressive diagonal sweep with subtle living camera breath
-        rx = 0.44 + 0.014 * math.sin(phase)
-        ry = -0.26 + 0.022 * math.sin(phase)
-        rz = -0.055  # Subtle sweeping diagonal tilt gives effortless kinetic tension!
+        rx = 0.52
+        ry = -0.23 + 0.015 * math.sin(phase)
+        rz = -0.04
+        cam_angles.append((rx, ry, rz))
 
-        frame_rows: list[list[tuple[float, float]]] = []
-        frame_wy: list[list[float]] = []
-        for r in range(ROWS):
-            v = r / (ROWS - 1)
-            # True Painter's Order: r=0 is FARTHEST BACK (+z), r=ROWS-1 is CLOSEST FRONT (-z)
+        f_pts: list[list[tuple[float, float, float]]] = []
+        f_wy: list[list[float]] = []
+        for d in range(N_DAYS):
+            v = d / (N_DAYS - 1)
             z_w = (0.5 - v) * world_d
-            row_pts: list[tuple[float, float]] = []
-            row_wy: list[float] = []
-            for c in range(COLS + 1):
-                u = c / COLS
+            r_pts: list[tuple[float, float, float]] = []
+            r_wy: list[float] = []
+            for w in range(n_weeks):
+                u = w / max(1, n_weeks - 1)
                 x_w = (u - 0.5) * world_w
-                env = math.sin(u * math.pi) ** 0.78
-
-                # Deep, silky, continuous traveling liquid wave with lively elastic cadence
                 wave = (
-                    math.sin(u * 2.0 * math.pi * 1.35 - phase + v * 3.1) * 20.0
-                    + math.cos(u * 2.0 * math.pi * 0.75 + phase - v * 2.0) * 10.5
-                ) * env
-
-                # Real commit topography riding fluidly on the surging swell
-                elev_raw = field[r][c]
-                peak_surge = 0.86 + 0.18 * math.sin(phase - u * 4.2 + v * 2.2)
-                peak = elev_raw * peak_amp * peak_surge
-
-                y_w = -(wave + peak)
-                row_wy.append(y_w)
+                    math.sin(u * 2.0 * math.pi * 1.25 - phase + v * 2.2) * 10.0
+                    + math.cos(u * 2.0 * math.pi * 0.70 + phase) * 4.5
+                )
+                y_w = -wave
+                r_wy.append(y_w)
                 x3, y3, z3 = rot3d(x_w, y_w, z_w, rx, ry, rz)
-                row_pts.append(project(x3, y3, z3, cx_cam, cy_cam))
-            frame_rows.append(row_pts)
-            frame_wy.append(row_wy)
-        mesh_frames.append(frame_rows)
+                r_pts.append(project(x3, y3, z3, cx_cam, cy_cam))
+            f_pts.append(r_pts)
+            f_wy.append(r_wy)
+        bed_pts_frames.append(f_pts)
+        bed_wy_frames.append(f_wy)
 
-        # Ballistic gravity hop in 3D space above each droplet's moving crest!
-        for d_idx, (dr, dc, dval, hop_off) in enumerate(droplets):
-            u = dc / COLS
-            v = dr / (ROWS - 1)
-            x_w = (u - 0.5) * world_w
-            z_w = (0.5 - v) * world_d
-            y_base = frame_wy[dr][dc]
-            bx, by = frame_rows[dr][dc]
-            # |sin(phase + offset)|^0.72 -> crisp spring off crest, airy float at apex, 2 smooth hops/cycle!
-            bounce = abs(math.sin(phase + hop_off)) ** 0.72
-            max_hop = 22.0 + dval * 26.0
-            hx, hy = project(*rot3d(x_w, y_base - bounce * max_hop - 3.0, z_w, rx, ry, rz), cx_cam, cy_cam)
-            drop_frames[d_idx].append((bx, by, hx, hy, bounce))
-
-    svg_parts: list[str] = [
+    svg: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W_SVG} {H_SVG}" '
-        f'width="{W_SVG}" height="{H_SVG}" role="img" aria-labelledby="tTitle tDesc">',
-        '  <title id="tTitle">3D Topographic Wave Sculpture</title>',
-        '  <desc id="tDesc">Fluid 3D topographic wave sculpture with bouncing kinetic light droplets sculpted by Archer\'s GitHub activity.</desc>',
-        "  <defs>",
-        '    <filter id="floorBlur" x="-20%" y="-40%" width="140%" height="180%">',
-        '      <feGaussianBlur stdDeviation="8" />',
-        "    </filter>",
-        '    <filter id="dropGlow" x="-80%" y="-80%" width="260%" height="260%">',
-        '      <feGaussianBlur stdDeviation="2.2" result="b" />',
-        '      <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>',
-        "    </filter>",
-        f'    <linearGradient id="skirtClean" x1="0%" y1="0%" x2="0%" y2="100%">',
-        f'      <stop offset="0%" stop-color="{canvas_bg}" stop-opacity="0.88" />',
-        f'      <stop offset="35%" stop-color="{canvas_bg}" stop-opacity="0.97" />',
-        f'      <stop offset="100%" stop-color="{canvas_bg}" stop-opacity="1" />',
-        "    </linearGradient>",
-        f'    <linearGradient id="skirtPeakTint" x1="0%" y1="0%" x2="0%" y2="100%">',
-        f'      <stop offset="0%" stop-color="{skirt_tint}" stop-opacity="{skirt_tint_op}" />',
-        f'      <stop offset="28%" stop-color="{canvas_bg}" stop-opacity="0.92" />',
-        f'      <stop offset="100%" stop-color="{canvas_bg}" stop-opacity="1" />',
-        "    </linearGradient>",
+        f'width="{W_SVG}" height="{H_SVG}" role="img" aria-labelledby="cTitle cDesc">',
+        '  <title id="cTitle">3D Contribution Wave &amp; Light Pillars</title>',
+        '  <desc id="cDesc">Interactive 3D silky wave surface with translucent vertical light pillars representing Archer\'s real GitHub contributions.</desc>',
+        f"""  <defs>
+    <filter id="floorBlur" x="-25%" y="-50%" width="150%" height="200%">
+      <feGaussianBlur stdDeviation="8" />
+    </filter>
+    <filter id="glowSoft" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="2.2" result="b" />
+      <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+    </filter>
+    <linearGradient id="pilMid" x1="0%" y1="0%" x2="0%" y2="100%">{pil_mid_stops}</linearGradient>
+    <linearGradient id="pilHot" x1="0%" y1="0%" x2="0%" y2="100%">{pil_hot_stops}</linearGradient>
+  </defs>""",
+        f"""  <style>
+    .ax {{
+      font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, monospace;
+      fill: {lbl_col};
+    }}
+  </style>""",
     ]
 
-    # Build a bespoke horizontal gradient for EVERY row so ONLY the actual elevated mountain
-    # crests along that ribbon catch the luminous cobalt/ice highlight — keeping the rest of
-    # the wave unified, seamless, atmospheric ink/silver!
-    row_grad_ids: list[str] = []
-    for r in range(ROWS):
-        v = r / (ROWS - 1)
-        depth_t = v ** 1.25  # smooth atmospheric perspective ramp from far -> near
-        base_col = lerp_hex(far_col, near_col, depth_t)
-        grad_id = f"rg{r}"
-        row_grad_ids.append(grad_id)
-
-        # Sample 9 horizontal stops along this row's real elevation profile
-        stops: list[str] = []
-        for si in range(9):
-            frac = si / 8.0
-            ci = min(COLS, round(frac * COLS))
-            h = field[r][ci]
-            # Edge fade at far left/right tips (0% and 100%) so ribbons dissolve gracefully into canvas
-            edge_op = 0.08 if si in (0, 8) else (0.55 if si in (1, 7) else 1.0)
-            if h > 0.34:
-                mix = min(1.0, (h - 0.34) / 0.56)
-                target = summit_col if (h > 0.78 and v > 0.55) else peak_col
-                col = lerp_hex(base_col, target, mix * (0.55 + 0.45 * v))
-            else:
-                col = base_col
-            stops.append(f'<stop offset="{int(frac * 100)}%" stop-color="{col}" stop-opacity="{edge_op:.2f}" />')
-
-        svg_parts.append(
-            f'    <linearGradient id="{grad_id}" x1="0%" y1="0%" x2="100%" y2="0%">{"".join(stops)}</linearGradient>'
-        )
-
-    svg_parts.append("  </defs>")
-
-    # Subtle ambient gallery shadow beneath the floating wave slab
-    svg_parts.append(
-        f'  <ellipse cx="445" cy="342" rx="320" ry="20" fill="{shadow_col}" '
+    # 1. Soft Gallery Ambient Shadow below floating wave bed
+    svg.append(
+        f'  <ellipse cx="448" cy="316" rx="310" ry="20" fill="{shadow_col}" '
         f'fill-opacity="{shadow_op}" filter="url(#floorBlur)" />'
     )
 
-    # Render all 24 silky Catmull-Rom 3D ribbons in true back-to-front Painter's Order
-    for r in range(ROWS):
-        v = r / (ROWS - 1)
-        row_max = max(field[r])
-        skirt_fill = "url(#skirtPeakTint)" if row_max > 0.50 else "url(#skirtClean)"
+    # 2. Painter's Algorithm (Sun=back -> Sat=front): Silk Wave Line + Zero-Day Dots + 3D Crystal Pillars
+    for d in range(N_DAYS):
+        v = d / (N_DAYS - 1)
+        z_w = (0.5 - v) * world_d
 
-        # Atmospheric stroke weight & opacity ramp (whisper-thin in back -> sharp sculptural blade in front!)
-        stroke_w = 0.75 + 1.25 * (v ** 1.35)
-        stroke_op = 0.24 + 0.74 * (v ** 1.05)
-
-        skirt_vals = [catmull_rom_path(mesh_frames[f][r], close_y_offset=34.0) for f in range(FRAMES + 1)]
-        line_vals = [catmull_rom_path(mesh_frames[f][r]) for f in range(FRAMES + 1)]
-
-        svg_parts.append(
-            f'  <path d="{skirt_vals[0]}" fill="{skirt_fill}">'
-            f'<animate attributeName="d" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(skirt_vals)}" />'
-            f"</path>"
-        )
-        svg_parts.append(
-            f'  <path d="{line_vals[0]}" fill="none" stroke="url(#{row_grad_ids[r]})" '
-            f'stroke-opacity="{stroke_op:.2f}" stroke-width="{stroke_w:.2f}" stroke-linecap="round">'
-            f'<animate attributeName="d" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(line_vals)}" />'
+        # 2a. Silky Catmull-Rom Bezier wave ribbon for weekday row d
+        ribbon_vals = [catmull_rom(bed_pts_frames[f][d]) for f in range(FRAMES + 1)]
+        svg.append(
+            f'  <path d="{ribbon_vals[0]}" fill="none" stroke="{wave_stroke}" '
+            f'stroke-opacity="{0.14 + v * 0.24:.2f}" stroke-width="{0.85 + v * 0.45:.2f}" stroke-linecap="round">'
+            f'<animate attributeName="d" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(ribbon_vals)}" />'
             f"</path>"
         )
 
-    # Playful Bouncing Light Droplets + Touchdown Micro-Ripples dancing across active crests!
-    glow_attr = ' filter="url(#dropGlow)"' if is_dark else ""
-    svg_parts.append(f"  <g{glow_attr}>")
-    for d_idx, (dr, dc, dval, _) in enumerate(droplets):
-        is_hot = d_idx < 3  # Top 3 real peaks bounce in warm amber-copper, others in icy cyan/cobalt
-        col = drop_hot if is_hot else drop_mid
-        base_r = 2.6 + dval * (1.5 if is_hot else 1.0)
+        # 2b. Batch all zero-contribution micro-dots on row d into ONE animated path (ultra-lightweight!)
+        zero_weeks = [w for w in range(n_weeks) if cal.weeks[w][d] == 0]
+        if zero_weeks:
+            dot_paths: list[str] = []
+            for f in range(FRAMES + 1):
+                segs = []
+                for w in zero_weeks:
+                    bx, by, _ = bed_pts_frames[f][d][w]
+                    segs.append(f"M{bx:.1f} {by:.1f}h0.1")
+                dot_paths.append("".join(segs))
+            svg.append(
+                f'  <path d="{dot_paths[0]}" fill="none" stroke="{zero_dot_col}" '
+                f'stroke-opacity="{0.40 + v * 0.35:.2f}" stroke-width="2.5" stroke-linecap="round">'
+                f'<animate attributeName="d" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(dot_paths)}" />'
+                f"</path>"
+            )
 
-        hxs, hys, hrs, hops = [], [], [], []
-        rxs, rys, rcxs, rcys, rops = [], [], [], [], []
-        for bx, by, hx, hy, bounce in drop_frames[d_idx]:
-            hxs.append(f"{hx:.1f}")
-            hys.append(f"{hy:.1f}")
-            # Slight elastic stretch/glow near apex, crisp bright bead
-            hrs.append(f"{base_r * (0.88 + 0.24 * bounce):.2f}")
-            hops.append(f"{0.65 + 0.35 * bounce:.2f}")
+        # 2c. Translucent 3D Vertical Crystal Light Pillars for every active day on row d
+        for w in range(n_weeks):
+            lv = cal.weeks[w][d]
+            if lv <= 0:
+                continue
 
-            # Touchdown micro-ripple expands right on the wave crest as droplet lands (low bounce)
-            rcxs.append(f"{bx:.1f}")
-            rcys.append(f"{by:.1f}")
-            rip_prog = max(0.0, 1.0 - bounce * 1.45)  # blooms when bounce is near 0
-            rxs.append(f"{2.5 + (1.0 - rip_prog) * 12.0:.1f}")
-            rys.append(f"{1.0 + (1.0 - rip_prog) * 4.4:.1f}")
-            rops.append(f"{(rip_prog ** 1.3) * 0.72:.2f}")
+            u = w / max(1, n_weeks - 1)
+            x_w = (u - 0.5) * world_w
+            is_hot = (lv == 4)
+            col = level_cols[lv]
+            grad_ref = "url(#pilHot)" if is_hot else "url(#pilMid)"
+            cap_glow = ' filter="url(#glowSoft)"' if (is_dark and lv >= 3) else ""
 
-        # Surface touchdown ripple ring
-        svg_parts.append(
-            f'    <ellipse cx="{rcxs[0]}" cy="{rcys[0]}" rx="{rxs[0]}" ry="{rys[0]}" '
-            f'fill="none" stroke="{col}" stroke-width="1.05" opacity="{rops[0]}">'
-            f'<animate attributeName="cx" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(rcxs)}" />'
-            f'<animate attributeName="cy" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(rcys)}" />'
-            f'<animate attributeName="rx" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(rxs)}" />'
-            f'<animate attributeName="ry" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(rys)}" />'
-            f'<animate attributeName="opacity" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(rops)}" />'
-            f"</ellipse>"
-        )
-        # Bouncing luminous kinetic droplet
-        svg_parts.append(
-            f'    <circle cx="{hxs[0]}" cy="{hys[0]}" r="{hrs[0]}" fill="{col}" opacity="{hops[0]}">'
-            f'<animate attributeName="cx" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hxs)}" />'
-            f'<animate attributeName="cy" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hys)}" />'
-            f'<animate attributeName="r" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hrs)}" />'
-            f'<animate attributeName="opacity" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hops)}" />'
-            f"</circle>"
-        )
-    svg_parts.append("  </g>")
+            poly_vals: list[str] = []
+            spine_vals: list[str] = []
+            cap_xs: list[str] = []
+            cap_ys: list[str] = []
+            hop_xs: list[str] = []
+            hop_ys: list[str] = []
+            hop_rs: list[str] = []
+            hop_ops: list[str] = []
 
-    svg_parts.append("</svg>\n")
-    svg_text = "\n".join(svg_parts)
+            for f in range(FRAMES + 1):
+                phase = (2.0 * math.pi * f) / FRAMES
+                rx, ry, rz = cam_angles[f]
+                bx, by, sc = bed_pts_frames[f][d][w]
+                base_y = bed_wy_frames[f][d][w]
+
+                beat = 1.0 + 0.14 * math.sin(phase - u * 5.2 + v * 2.0)
+                h3d = heights_3d[lv] * beat
+
+                tx, ty, _ = project(*rot3d(x_w, base_y - h3d, z_w, rx, ry, rz), cx_cam, cy_cam)
+                half_w = (2.6 + lv * 0.48) * sc
+
+                poly_vals.append(
+                    f"{tx - half_w:.1f},{ty:.1f} {tx + half_w:.1f},{ty:.1f} "
+                    f"{bx + half_w:.1f},{by:.1f} {bx - half_w:.1f},{by:.1f}"
+                )
+                spine_vals.append(f"M{bx:.1f} {by:.1f}L{tx:.1f} {ty:.1f}")
+                cap_xs.append(f"{tx:.1f}")
+                cap_ys.append(f"{ty:.1f}")
+
+                if is_hot:
+                    hop = abs(math.sin(phase + w * 0.65)) ** 0.72
+                    hx, hy, _ = project(
+                        *rot3d(x_w, base_y - h3d - 6.0 - hop * 22.0, z_w, rx, ry, rz),
+                        cx_cam, cy_cam
+                    )
+                    hop_xs.append(f"{hx:.1f}")
+                    hop_ys.append(f"{hy:.1f}")
+                    hop_rs.append(f"{2.3 + hop * 0.85:.2f}")
+                    hop_ops.append(f"{0.65 + hop * 0.35:.2f}")
+
+            cap_r = f"{1.8 + lv * 0.50:.2f}"
+            spine_w = f"{1.1 + lv * 0.25:.2f}"
+
+            svg.append(
+                f'  <polygon points="{poly_vals[0]}" fill="{grad_ref}">'
+                f'<animate attributeName="points" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(poly_vals)}" />'
+                f"</polygon>"
+            )
+            svg.append(
+                f'  <path d="{spine_vals[0]}" fill="none" stroke="{col}" stroke-width="{spine_w}" '
+                f'stroke-opacity="0.85" stroke-linecap="round">'
+                f'<animate attributeName="d" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(spine_vals)}" />'
+                f"</path>"
+            )
+            svg.append(
+                f'  <circle cx="{cap_xs[0]}" cy="{cap_ys[0]}" r="{cap_r}" fill="{col}"{cap_glow}>'
+                f'<animate attributeName="cx" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(cap_xs)}" />'
+                f'<animate attributeName="cy" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(cap_ys)}" />'
+                f"</circle>"
+            )
+            if is_hot:
+                hop_glow = ' filter="url(#glowSoft)"' if is_dark else ""
+                svg.append(
+                    f'  <circle cx="{hop_xs[0]}" cy="{hop_ys[0]}" r="{hop_rs[0]}" fill="{col}" opacity="{hop_ops[0]}"{hop_glow}>'
+                    f'<animate attributeName="cx" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hop_xs)}" />'
+                    f'<animate attributeName="cy" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hop_ys)}" />'
+                    f'<animate attributeName="r" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hop_rs)}" />'
+                    f'<animate attributeName="opacity" dur="{LOOP_DUR}" repeatCount="indefinite" values="{";".join(hop_ops)}" />'
+                    f"</circle>"
+                )
+
+    # 3. 3D Perspective Month & Weekday Axes (using neutral center camera angle)
+    rx0, ry0, rz0 = 0.52, -0.23, -0.04
+    svg.append('  <g class="ax">')
+    for wi, m_name in cal.months:
+        u = wi / max(1, n_weeks - 1)
+        x_w = (u - 0.5) * world_w
+        px, py, _ = project(*rot3d(x_w, 16.0, -world_d * 0.5 - 22.0, rx0, ry0, rz0), cx_cam, cy_cam)
+        svg.append(f'    <text x="{px:.1f}" y="{py:.1f}" text-anchor="middle" font-size="10" letter-spacing="0.8">{m_name}</text>')
+
+    for di, d_name in ((1, "Mon"), (3, "Wed"), (5, "Fri")):
+        v = di / (N_DAYS - 1)
+        z_w = (0.5 - v) * world_d
+        px, py, _ = project(*rot3d(-world_w * 0.5 - 26.0, 6.0, z_w, rx0, ry0, rz0), cx_cam, cy_cam)
+        svg.append(f'    <text x="{px:.1f}" y="{py:.1f}" text-anchor="end" font-size="9.5">{d_name}</text>')
+
+    # 4. Quiet Minimalist Footer & 4-Level Color Legend
+    left_label = (
+        f"{cal.total_year:,} CONTRIBUTIONS · 26W VIEW"
+        if cal.total_year is not None
+        else "CONTRIBUTIONS // 26W LIVE"
+    )
+    svg.append(f'    <text x="92" y="370" font-size="10" letter-spacing="1.2">{left_label}</text>')
+    svg.append('    <g transform="translate(682, 360)">')
+    svg.append('      <text x="0" y="9" font-size="9.5">Less</text>')
+    for lv in range(5):
+        op = "0.45" if lv == 0 else "0.95"
+        svg.append(f'      <rect x="{32 + lv * 12}" y="1" width="8.5" height="8.5" rx="2" fill="{level_cols[lv]}" opacity="{op}" />')
+    svg.append('      <text x="97" y="9" font-size="9.5">More</text>')
+    svg.append("    </g>")
+    svg.append("  </g>")
+    svg.append("</svg>\n")
+
+    svg_text = "\n".join(svg)
     ET.fromstring(svg_text)
     return svg_text
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate silky 3D topographic wave sculpture SVGs.")
+    parser = argparse.ArgumentParser(description="Generate 3D silky wave + light pillar contribution SVGs.")
     parser.add_argument("--user", default=os.environ.get("GITHUB_REPOSITORY_OWNER", "archerzlw"))
     parser.add_argument("--out-dir", default="dist")
     args = parser.parse_args()
@@ -522,11 +499,15 @@ def main() -> None:
     out_dir = pathlib.Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    grid = load_contribution_grid(args.user)
-    print(f"Loaded contribution grid for '{args.user}' via {grid.source} (weeks={len(grid.weeks)}, recent={grid.total_recent})")
+    cal = load_calendar(args.user)
+    active_days = sum(1 for w in cal.weeks for lv in w if lv > 0)
+    print(
+        f"Loaded calendar for '{args.user}' via {cal.source} "
+        f"(weeks={len(cal.weeks)}, active_26w={active_days}, year_total={cal.total_year})"
+    )
 
     for fname, is_dark in (("terrain-light.svg", False), ("terrain-dark.svg", True)):
-        svg = render_terrain_svg(grid, is_dark=is_dark)
+        svg = render_pillars_svg(cal, is_dark=is_dark)
         out_path = out_dir / fname
         out_path.write_text(svg, encoding="utf-8")
         print(f"Wrote {out_path} ({len(svg):,} bytes)")

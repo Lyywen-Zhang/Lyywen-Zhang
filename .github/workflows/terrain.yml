@@ -19,9 +19,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate 3D topographic wave SVGs
+      - name: Generate 3D contribution wave & pillar SVGs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROFILE_TOKEN: ${{ secrets.PROFILE_TOKEN }}
         run: python3 scripts/generate_terrain.py --user "${{ github.repository_owner }}" --out-dir dist
 
       - name: Publish SVGs to the output branch
