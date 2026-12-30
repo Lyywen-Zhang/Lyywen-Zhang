@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 138" width="880" height="138" role="img" aria-labelledby="wmTitle wmDesc">
+  <title id="wmTitle">Archer</title>
+  <desc id="wmDesc">Archer — Notes, experiments, and working things.</desc>
+
+  <defs>
+    <linearGradient id="tailBlade" gradientUnits="userSpaceOnUse" x1="192" y1="20" x2="288" y2="12">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="68%" stop-color="#0f172a" />
+      <stop offset="88%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#c26a1b" />
+    </linearGradient>
+  </defs>
+
+  <style>
+    .mono {
+      font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+    }
+    .ghost {
+      fill: none;
+      stroke: #0f172a;
+      stroke-opacity: 0.08;
+      stroke-linecap: round;
+      stroke-linejoin: miter;
+    }
+    .slash {
+      fill: none;
+      stroke: #0f172a;
+      stroke-linecap: round;
+      stroke-linejoin: miter;
+      stroke-dasharray: 520;
+      stroke-dashoffset: 520;
+      animation: slashDraw 7.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    .slash-tail {
+      stroke: url(#tailBlade);
+    }
+    .d1 { animation-delay: 0.00s; }
+    .d2 { animation-delay: 0.16s; }
+    .d3 { animation-delay: 0.30s; }
+    .d4 { animation-delay: 0.42s; }
+    .d5 { animation-delay: 0.54s; }
+    .d6 { animation-delay: 0.66s; }
+    .d7 { animation-delay: 0.78s; }
+
+    .eq {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: eqBounce 1.8s ease-in-out infinite;
+    }
+    .e1 { animation-delay: 0.00s; }
+    .e2 { animation-delay: 0.22s; }
+    .e3 { animation-delay: 0.44s; }
+    .e4 { animation-delay: 0.66s; }
+    .e5 { animation-delay: 0.88s; }
+
+    @keyframes slashDraw {
+      0%   { stroke-dashoffset: 520; opacity: 0.12; }
+      6%   { opacity: 1; }
+      28%  { stroke-dashoffset: 0; opacity: 1; }
+      86%  { stroke-dashoffset: 0; opacity: 1; }
+      98%  { stroke-dashoffset: -520; opacity: 0.12; }
+      100% { stroke-dashoffset: -520; opacity: 0.12; }
+    }
+    @keyframes eqBounce {
+      0%, 100% { transform: scaleY(0.32); opacity: 0.45; }
+      45%      { transform: scaleY(1.0); opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .slash, .eq { animation: none; }
+      .slash { stroke-dashoffset: 0; opacity: 1; }
+    }
+  </style>
+
+  <!-- Kinetic Blade-Script "Archer" Signature -->
+  <g transform="translate(440, 56)">
+    <g transform="translate(-136, -26)">
+      <!-- Subtle structural ink ghost -->
+      <g class="ghost" stroke-width="2.6">
+        <path d="M 6 44 L 32 -2 L 42 44 M 2 29 L 52 21" />
+        <path d="M 60 40 L 66 19 C 70 15 76 15 80 18" />
+        <path d="M 110 20 C 102 15 92 20 90 30 C 88 39 96 44 107 40" />
+        <path d="M 128 0 L 118 42 M 122 28 C 128 17 140 16 141 25 L 138 42" />
+        <path d="M 154 31 L 176 26 C 178 17 166 15 159 22 C 153 29 156 42 171 41 L 180 38" />
+        <path d="M 192 41 L 198 19 C 204 14 214 14 226 16 L 288 12" />
+      </g>
+
+      <!-- Razor-sharp staggered kinetic draw -->
+      <path class="slash d1" pathLength="520" stroke-width="2.75" d="M 6 44 L 32 -2 L 42 44" />
+      <path class="slash d2" pathLength="520" stroke-width="2.2"  d="M 2 29 L 52 21" />
+      <path class="slash d3" pathLength="520" stroke-width="2.45" d="M 60 40 L 66 19 C 70 15 76 15 80 18" />
+      <path class="slash d4" pathLength="520" stroke-width="2.45" d="M 110 20 C 102 15 92 20 90 30 C 88 39 96 44 107 40" />
+      <path class="slash d5" pathLength="520" stroke-width="2.55" d="M 128 0 L 118 42 M 122 28 C 128 17 140 16 141 25 L 138 42" />
+      <path class="slash d6" pathLength="520" stroke-width="2.45" d="M 154 31 L 176 26 C 178 17 166 15 159 22 C 153 29 156 42 171 41 L 180 38" />
+      <path class="slash slash-tail d7" pathLength="520" stroke-width="2.45" d="M 192 41 L 198 19 C 204 14 214 14 226 16 L 288 12" />
+    </g>
+
+    <!-- Delicate Micro-Rhythm Pulse flanked by hairline guides -->
+    <line x1="-68" y1="38" x2="-22" y2="38" stroke="#cbd5e1" stroke-width="1" stroke-linecap="round" />
+    <line x1="22" y1="38" x2="68" y2="38" stroke="#cbd5e1" stroke-width="1" stroke-linecap="round" />
+    <g transform="translate(0, 38)">
+      <rect class="eq e1" x="-13" y="-4" width="2" height="8" rx="1" fill="#0284c7" />
+      <rect class="eq e2" x="-7"  y="-6" width="2" height="12" rx="1" fill="#0284c7" />
+      <rect class="eq e3" x="-1"  y="-7" width="2" height="14" rx="1" fill="#c26a1b" />
+      <rect class="eq e4" x="5"   y="-6" width="2" height="12" rx="1" fill="#0284c7" />
+      <rect class="eq e5" x="11"  y="-4" width="2" height="8" rx="1" fill="#0284c7" />
+    </g>
+
+    <text class="mono" x="0" y="62" text-anchor="middle" font-size="10.5" fill="#64748b" letter-spacing="2.6">
+      NOTES · EXPERIMENTS · WORKING THINGS
+    </text>
+  </g>
+</svg>
